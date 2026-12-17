@@ -1,0 +1,70 @@
+//@version=5
+strategy(
+     title="Donchian 20 + EMA 50 Trend Breakout [SYNTHETIC_DEMO]",
+     shorttitle="DC20_EMA50_DEMO",
+     overlay=true,
+     initial_capital=100000,
+     default_qty_type=strategy.percent_of_equity,
+     default_qty_value=100,
+     commission_type=strategy.commission.percent,
+     commission_value=0.05,
+     process_orders_on_close=false,
+     pyramiding=0
+ )
+
+// --- Inputs ---
+donchianLen = input.int(20, "Donchian Entry Lookback", minval=5)
+exitLen     = input.int(10, "Donchian Exit Lookback", minval=3)
+emaLen      = input.int(50, "Trend EMA Filter Length", minval=10)
+atrLen      = input.int(14, "ATR Length", minval=5)
+atrStopMult = input.float(2.5, "ATR Stop-Loss Multiplier", minval=0.5, step=0.25)
+
+// --- Causal Indicators (Strictly No Future Bar Leak) ---
+dcHigh    = ta.highest(high[1], donchianLen)
+dcLow     = ta.lowest(low[1], exitLen)
+emaFilter = ta.ema(close, emaLen)
+atrVal    = ta.atr(atrLen)
+
+// --- Entry & Exit Conditions ---
+longSignal = strategy.position_size == 0 and not na(dcHigh) and not na(emaFilter) and close > dcHigh and close > emaFilter
+exitSignal = strategy.position_size > 0 and not na(dcLow) and close < dcLow
+
+// --- Fixed ATR Stop Anchored on Entry Bar ---
+var float entryStopPrice = na
+if longSignal
+    entryStopPrice := open - atrStopMult * atrVal // fallback anchor updated at actual fill below
+
+if strategy.position_size > 0 and strategy.position_size[1] == 0
+    entryStopPrice := strategy.position_avg_price - atrStopMult * atrVal[1]
+
+if strategy.position_size == 0
+    entryStopPrice := na
+
+// --- Webhook JSON Alert Payloads (PAPER_ONLY) ---
+barIso = str.format("{0,date,yyyy-MM-dd}T{0,time,HH:mm:ss}Z", time)
+
+entryAlertJson = str.format(
+    '\{"event_id":"{0}_{1}_BUY_{2}","strategy":"DC20_EMA50_DEMO","symbol":"{0}","timeframe":"{1}","action":"buy","price":{3},"qty":{4},"bar_time":"{5}","paper_only":true\}',
+    syminfo.ticker, timeframe.period, str.tostring(bar_index), str.tostring(close, "#.##"), str.tostring(strategy.equity / close, "#.####"), barIso
+)
+
+exitAlertJson = str.format(
+    '\{"event_id":"{0}_{1}_EXIT_{2}","strategy":"DC20_EMA50_DEMO","symbol":"{0}","timeframe":"{1}","action":"exit","price":{3},"qty":{4},"bar_time":"{5}","paper_only":true\}',
+    syminfo.ticker, timeframe.period, str.tostring(bar_index), str.tostring(close, "#.##"), str.tostring(math.abs(strategy.position_size), "#.####"), barIso
+)
+
+// --- Execution (Fills at Next Bar Open unless Intrabar ATR Stop Hits) ---
+if longSignal
+    strategy.entry("LONG_DC20", strategy.long, alert_message=entryAlertJson)
+
+if strategy.position_size > 0 and not na(entryStopPrice)
+    strategy.exit("ATR_STOP", from_entry="LONG_DC20", stop=entryStopPrice, alert_message=exitAlertJson)
+
+if exitSignal
+    strategy.close("LONG_DC20", comment="DONCHIAN_EXIT", alert_message=exitAlertJson)
+
+// --- Visual Overlays ---
+plot(dcHigh, "Donchian High (20)", color=color.new(color.teal, 20), linewidth=1)
+plot(dcLow, "Donchian Exit Low (10)", color=color.new(color.orange, 25), linewidth=1)
+plot(emaFilter, "Trend EMA (50)", color=color.new(color.navy, 0), linewidth=2)
+plot(entryStopPrice, "ATR Stop Level", color=color.new(color.red, 10), style=plot.style_linebr, linewidth=1)
