@@ -233,7 +233,7 @@ def test_end_to_end_report_and_figures_public_safe(tmp_path: Path) -> None:
     assert "figures/webhook_latency_and_dedup.png" in rep_text
     assert "C:\\Users" not in rep_text
     assert "/Users/" not in rep_text
-    assert os.getlogin() not in rep_text
+    assert (os.environ.get("USER") or os.environ.get("USERNAME") or "") not in rep_text
 
     for fig_p in out["figures"]:
         p = Path(fig_p)
